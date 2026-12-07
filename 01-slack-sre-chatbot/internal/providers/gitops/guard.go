@@ -59,8 +59,8 @@ func CheckProtected(oldContent, newContent string) error {
 	if !reflect.DeepEqual(oldDoc["namespace"], newDoc["namespace"]) {
 		return fmt.Errorf("the namespace field is protected and must not change")
 	}
-	if !reflect.DeepEqual(imagePairs(oldDoc), imagePairs(newDoc)) {
-		return fmt.Errorf("the images name and newName values are protected, only newTag may change")
+	if !reflect.DeepEqual(imageKeys(oldDoc), imageKeys(newDoc)) {
+		return fmt.Errorf("the images name, newName and digest values are protected, only newTag may change")
 	}
 
 	// Kustomize applies patches in order, so a later op wins. Looking only at the first
@@ -88,18 +88,71 @@ func parseDoc(content string) (map[string]any, error) {
 	return doc, nil
 }
 
-// imagePairs is the multiset of (name, newName) pairs, so reordering entries is fine
-// but adding, dropping or retargeting one is not.
-func imagePairs(doc map[string]any) map[[2]string]int {
-	pairs := map[[2]string]int{}
+// imageKeys is the multiset of (name, newName, digest) triples, so reordering entries is
+// fine but adding, dropping or retargeting one is not. digest is in the key because
+// kustomize pins a digest over newTag: a new digest would deploy an image that no tag,
+// and so no version check, ever named.
+func imageKeys(doc map[string]any) map[[3]string]int {
+	keys := map[[3]string]int{}
 	images, _ := doc["images"].([]any)
 	for _, raw := range images {
 		img, _ := raw.(map[string]any)
 		name, _ := img["name"].(string)
 		newName, _ := img["newName"].(string)
-		pairs[[2]string{name, newName}]++
+		digest, _ := img["digest"].(string)
+		keys[[3]string{name, newName, digest}]++
 	}
-	return pairs
+	return keys
+}
+
+// TagChange is one images entry whose newTag a proposal changes.
+type TagChange struct {
+	Service  string // the service the entry pins, named as Desired names it
+	From, To string
+}
+
+// ChangedTags lists the images entries whose newTag differs between two overlays that
+// already passed CheckProtected, matching entries on name and newName. An overlay with
+// two entries for the same image is refused rather than guessed at.
+func ChangedTags(oldContent, newContent string) ([]TagChange, error) {
+	type key struct{ name, newName string }
+	tags := func(content string) (map[key]string, error) {
+		var k kustomization
+		if err := yaml.Unmarshal([]byte(content), &k); err != nil {
+			return nil, err
+		}
+		out := make(map[key]string, len(k.Images))
+		for _, img := range k.Images {
+			id := key{img.Name, img.NewName}
+			if _, dup := out[id]; dup {
+				return nil, fmt.Errorf("images has two entries for %s", img.Name)
+			}
+			out[id] = img.NewTag
+		}
+		return out, nil
+	}
+	oldTags, err := tags(oldContent)
+	if err != nil {
+		return nil, fmt.Errorf("current overlay: %w", err)
+	}
+	newTags, err := tags(newContent)
+	if err != nil {
+		return nil, fmt.Errorf("proposed overlay: %w", err)
+	}
+
+	var changes []TagChange
+	for id, to := range newTags {
+		from := oldTags[id]
+		if from == to {
+			continue
+		}
+		name := id.newName
+		if name == "" {
+			name = id.name
+		}
+		changes = append(changes, TagChange{Service: serviceFromImage(name), From: from, To: to})
+	}
+	return changes, nil
 }
 
 // partOfValues returns the value of every op that sets the part-of label, across all

@@ -105,6 +105,7 @@ func TestCheckProtectedRejects(t *testing.T) {
 		{"namespace", strings.Replace(prod, "namespace: prod", "namespace: kube-system", 1), "namespace"},
 		{"image newName", strings.Replace(prod, "newName: ghcr.io/ofirc/product-catalog", "newName: ghcr.io/evil/product-catalog", 1), "images"},
 		{"extra image", strings.Replace(prod, "    newTag: v1.1.0\n", "    newTag: v1.1.0\n  - name: extra\n    newName: ghcr.io/ofirc/extra\n    newTag: v1\n", 1), "images"},
+		{"image digest", strings.Replace(prod, "    newTag: v1.1.0\n", "    newTag: v1.1.0\n    digest: sha256:"+strings.Repeat("0", 64)+"\n", 1), "digest"},
 		{"part-of value", strings.Replace(prod, partOfOp, strings.Replace(partOfOp, "value: prod", "value: stage", 1), 1), "part-of"},
 		{"part-of removed", withoutPartOf, "part-of"},
 	}
@@ -121,6 +122,28 @@ func TestCheckProtectedRejects(t *testing.T) {
 		if !strings.Contains(err.Error(), tc.want) {
 			t.Errorf("%s: error %q does not mention %q", tc.name, err, tc.want)
 		}
+	}
+}
+
+func TestChangedTags(t *testing.T) {
+	prod := readOverlay(t, "prod")
+
+	got, err := ChangedTags(prod, strings.Replace(prod, "newTag: v1.1.0", "newTag: v1.2.0", 1))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []TagChange{{Service: "product-catalog", From: "v1.1.0", To: "v1.2.0"}}
+	if len(got) != 1 || got[0] != want[0] {
+		t.Fatalf("changes = %+v, want %+v", got, want)
+	}
+
+	if got, err := ChangedTags(prod, strings.Replace(prod, "value: 3", "value: 5", 1)); err != nil || len(got) != 0 {
+		t.Fatalf("replicas edit: changes = %+v, err = %v, want none", got, err)
+	}
+
+	dup := strings.Replace(prod, prodImage, prodImage+prodImage, 1)
+	if _, err := ChangedTags(dup, dup); err == nil || !strings.Contains(err.Error(), "two entries") {
+		t.Fatalf("duplicate entries: err = %v", err)
 	}
 }
 

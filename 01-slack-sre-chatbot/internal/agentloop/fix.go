@@ -194,6 +194,9 @@ func (s *runState) proposeFix(ctx context.Context, req FixRequest, args proposeA
 	if err := gitops.CheckProtected(o.Content, args.NewContent); err != nil {
 		return reject(err.Error())
 	}
+	if msg := s.checkVersions(ctx, req.Service, o.Content, args.NewContent); msg != "" {
+		return reject(msg)
+	}
 	if strings.TrimSpace(args.Title) == "" {
 		return reject("title is required")
 	}
@@ -216,6 +219,48 @@ func (s *runState) proposeFix(ctx context.Context, req FixRequest, args proposeA
 	s.begin(ctx, "propose_fix", envArgs{Env: args.Env}, fmt.Sprintf("Proposing a change to the %s overlay", args.Env))
 	return finishResult{Status: "proposed"}
 }
+
+// checkVersions enforces the gitops-fix rule "never invent a version" in code: every tag
+// the proposal changes must be the requested service's, and must be a version the facts
+// table already shows for it, declared in git or running, in some environment. The table
+// comes from git and Argo CD, so a ticket or a sync message can ask for any version but
+// cannot make one known. A fix that needs a version deployed nowhere yet is a human's.
+func (s *runState) checkVersions(ctx context.Context, service, oldContent, newContent string) string {
+	changes, err := gitops.ChangedTags(oldContent, newContent)
+	if err != nil {
+		return err.Error()
+	}
+	if len(changes) == 0 {
+		return ""
+	}
+	table, err := s.factsTable(ctx)
+	if err != nil {
+		return "cannot check the new version against the facts: " + err.Error()
+	}
+	known := map[string]bool{}
+	var listed []string
+	for _, r := range table.ForService(service) {
+		for _, v := range []string{r.GitVersion, r.RunningVersion} {
+			if v != "" && !known[normVersion(v)] {
+				known[normVersion(v)] = true
+				listed = append(listed, v)
+			}
+		}
+	}
+	for _, c := range changes {
+		if !strings.EqualFold(c.Service, service) {
+			return fmt.Sprintf("this run fixes %s only, leave the other images entries as they are", service)
+		}
+		if !known[normVersion(c.To)] {
+			return fmt.Sprintf("%s is not a version %s is declared at or running anywhere. Use one of %s, or decline",
+				truncate(c.To, 80), service, strings.Join(listed, ", "))
+		}
+	}
+	return ""
+}
+
+// normVersion compares versions the way the drift table does, with or without the v.
+func normVersion(v string) string { return strings.TrimPrefix(v, "v") }
 
 // declineFix records why no edit is proposed. The reason is shown to the user as the
 // run's answer, so the trail leaves it out.

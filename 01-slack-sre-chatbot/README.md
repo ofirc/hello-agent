@@ -841,8 +841,13 @@ and `bash` and why nothing secret can be written to disk.
 reads the overlay and ends in exactly one of `propose_fix` or `decline_fix`. Declining
 is a normal answer: an unhealthy workload on the right version is not fixed by a tag.
 A proposal is checked before it is shown: it must be a changed, valid kustomization
-for an allowed environment, and `resources`, `namespace`, the `images` names and the
-`part-of` label patch must be unchanged. Nothing is written to GitHub yet. Slack shows
+for an allowed environment, and `resources`, `namespace`, the `images` names and digests
+and the `part-of` label patch must be unchanged. A changed tag must be the requested
+service's, and a version the fact table already shows for it, declared in git or running,
+in some environment. The model can still be talked into writing `v9.9.9` by a JIRA ticket
+that asks for it, but the table comes from git and Argo CD, which a ticket cannot edit, so
+the proposal is refused and the model is told which versions it may use
+(`TestFixRefusesAVersionFromAnInjectedTicket`). Nothing is written to GitHub yet. Slack shows
 the full diff and the PR description with **Open this PR** and **Cancel**, and only the person who ran the
 command can click either. Opening the PR re-reads the overlay and refuses if it changed
 since the proposal, and the proposal is single-use and expires after 30 minutes. The PR
@@ -1438,6 +1443,7 @@ their output.
 | Drift found for a service that does not exist | the Argo CD application is missing its labels and the name split guessed wrong |
 | `drift debug` or `drift fix` says it needs the model | no model is configured: `MODEL_PROVIDER` is empty and `VERTEX_PROJECT` is unset. `04-agent.sh` sets `VERTEX_PROJECT` on Cloud Run. Locally, set it in `.env` and run `gcloud auth application-default login`, or use the Ollama stack below. If it says the model failed to start, `/sre doctor` shows `model (<provider>, <model>)` as ❌ and the logs say why. For Vertex, a model that is not served to the project is the usual reason, so set `VERTEX_MODEL` |
 | `sandbox` is ❌ in `/sre doctor` | on Cloud Run: the instance predates `--sandbox-launcher` (rerun `./04-agent.sh`, which applies it), or the image lacks `python3` (the Dockerfile must install it). Locally: the shim (the default) or the Docker runner could not run its startup probe, see [Run it locally on kind](#run-it-locally-on-kind) for both. The agent still works, it just cannot run code |
+| `drift fix` declines a hotfix version that exists in the registry | by design. The agent only moves a tag to a version some environment already declares or runs. Roll the new version into `test` by hand first, and the agent can promote it from there |
 | `That proposal expired or was already used` | the confirm button is single-use, valid for 30 minutes, and lost on a restart. Run `/sre drift fix <service>` again |
 | `the overlay changed since the proposal` | someone edited that overlay between the proposal and the click, so the model's edit was made against text that no longer exists. Run `/sre drift fix <service>` again |
 | Agent silent after ~7 days | instances auto-restart at the 7-day mark. Anything that must survive that has to live outside the container |

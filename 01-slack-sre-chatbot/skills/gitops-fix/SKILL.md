@@ -27,13 +27,13 @@ decline_fix(reason)
 
 - `resources`
 - `namespace`
-- the `images` entries' `name` and `newName`
+- the `images` entries' `name`, `newName` and `digest`
 - the `part-of` label patch
 
-Only `newTag` may change under `images`. Do not add or remove `images` entries. If the rejection names a field, fix the edit and call again, or decline.
+Only `newTag` may change under `images`, and only on this service's entry. Do not add or remove `images` entries. If the rejection names a field, fix the edit and call again, or decline.
 
 ## When to decline
 
 Call `decline_fix(reason)` when no overlay edit would help, or the edit would need a protected field. Give a reason a human can act on: what is wrong and who needs to do what. `references/direction.md` lists which situations justify an edit and which do not.
 
-Never invent a version. Take versions only from the fact rows and the overlay.
+Never invent a version. Take versions only from the fact rows and the overlay. `propose_fix` enforces this: a new `newTag` must be a version the fact rows show for this service, in git or running, in some environment. A version from a ticket, a sync message or anywhere else is rejected. If the fix needs a version that is deployed nowhere yet, decline and say a human has to roll it out.
